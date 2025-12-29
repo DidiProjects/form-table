@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useCallback, useRef } from 'react';
 import * as yup from 'yup';
 import { FieldState, FormsState, Column, FormSchemas, SchemaFactory, FormSubmitHandlers } from '../types';
 
@@ -39,6 +39,33 @@ interface FormTableProviderProps {
 }
 
 const FormTableContext = createContext<FormTableStore | null>(null);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+function useSyncExternalStoreShim<T>(
+  subscribe: (listener: () => void) => () => void,
+  getSnapshot: () => T
+): T {
+  const [state, setState] = React.useState(getSnapshot);
+  const stateRef = React.useRef(state);
+  const subscribeRef = React.useRef(getSnapshot);
+
+  useIsomorphicLayoutEffect(() => {
+    const handleStoreChange = () => {
+      const nextState = subscribeRef.current();
+      if (!Object.is(stateRef.current, nextState)) {
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+    };
+
+    handleStoreChange();
+    return subscribe(handleStoreChange);
+  }, [subscribe]);
+
+  return state;
+}
 
 export const FormTableProvider: React.FC<FormTableProviderProps> = ({
   children,
@@ -91,11 +118,11 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
     };
 
     const notify = () => {
-      listeners.forEach((listener) => listener());
+      Array.from(listeners).forEach((listener) => listener());
     };
 
     const notifyNavigation = () => {
-      navigationListeners.forEach((listener) => listener());
+      Array.from(navigationListeners).forEach((listener) => listener());
     };
 
     const parseFieldPath = (fieldPath: string): { formId: string; field: string } => {
@@ -194,7 +221,7 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
 
       const value = state[formId]?.[field]?.value;
       const error = await validateField(formId, field, value);
-      
+
       state = {
         ...state,
         [formId]: {
@@ -250,14 +277,29 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
       const { formId } = parseFieldPath(activeField);
       const formFields = fields.filter(f => f.startsWith(`${formId}.`));
 
-      for (const fieldPath of formFields) {
-        const { formId: fId, field } = parseFieldPath(fieldPath);
-        const isValid = await validateFieldSync(fId, field);
-        if (!isValid) {
-          setActiveField(fieldPath);
+      const validateAllFields = async (): Promise<boolean> => {
+        const results = await formFields.reduce(async (accPromise, fieldPath) => {
+          const acc = await accPromise;
+          if (!acc.isValid) return acc;
+
+          const { formId: fId, field } = parseFieldPath(fieldPath);
+          const isValid = await validateFieldSync(fId, field);
+          if (!isValid) {
+            return { isValid: false, invalidField: fieldPath };
+          }
+          return acc;
+        }, Promise.resolve({ isValid: true, invalidField: null as string | null }));
+
+        if (!results.isValid && results.invalidField) {
+          setActiveField(results.invalidField);
           return false;
         }
-      }
+        return true;
+
+      };
+
+      const allFieldsValid = await validateAllFields();
+      if (!allFieldsValid) return false;
 
       const submitHandler = onSubmit[formId];
       if (!submitHandler) return false;
@@ -266,7 +308,7 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
       Object.entries(state[formId] || {}).forEach(([fieldName, fieldState]) => {
         values[fieldName] = fieldState.value;
       });
-      
+
       submitHandler(values);
       updateInitialData(formId, values);
       reset(formId);
@@ -282,7 +324,7 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
 
     const reset = (targetFormId?: string) => {
       if (targetFormId) {
-        debounceTimers.forEach((timer, key) => {
+        Array.from(debounceTimers.entries()).forEach(([key, timer]) => {
           if (key.startsWith(`${targetFormId}.`)) {
             clearTimeout(timer);
             debounceTimers.delete(key);
@@ -313,7 +355,7 @@ export const FormTableProvider: React.FC<FormTableProviderProps> = ({
         notify();
         notifyNavigation();
       } else {
-        debounceTimers.forEach((timer) => clearTimeout(timer));
+        Array.from(debounceTimers.values()).forEach((timer) => clearTimeout(timer));
         debounceTimers.clear();
 
         state = {};
@@ -367,22 +409,23 @@ const useStore = (): FormTableStore => {
 
 export const useFormTable = () => {
   const store = useStore();
-  const state = useSyncExternalStore(store.subscribe, store.getState);
+  const state = useSyncExternalStoreShim(store.subscribe, store.getState);
   return { state, setValue: store.setValue };
 };
 
 export const useSelectorContext = <T,>(selector: (state: FormsState) => T): T => {
   const store = useStore();
-  return useSyncExternalStore(
+  const getSnepshot = useCallback(() => selector(store.getState()), [store, selector]);
+  return useSyncExternalStoreShim(
     store.subscribe,
-    () => selector(store.getState())
+    getSnepshot,
   );
 };
 
 export const useNavigation = () => {
   const store = useStore();
-  const navigation = useSyncExternalStore(store.subscribeNavigation, store.getNavigation);
-  
+  const navigation = useSyncExternalStoreShim(store.subscribeNavigation, store.getNavigation);
+
   return {
     activeField: navigation.activeField,
     fields: navigation.fields,
@@ -398,16 +441,16 @@ export const useNavigation = () => {
 export const useField = (formId: string, field: string) => {
   const store = useStore();
   const fieldPath = `${formId}.${field}`;
-  
+
   const fieldState = useSelectorContext(
-    useCallback((state: FormsState): FieldState => 
-      state[formId]?.[field] ?? { value: '', error: undefined }, 
-    [formId, field])
+    useCallback((state: FormsState): FieldState =>
+      state[formId]?.[field] ?? { value: '', error: undefined },
+      [formId, field])
   );
 
-  const navigation = useSyncExternalStore(store.subscribeNavigation, store.getNavigation);
+  const navigation = useSyncExternalStoreShim(store.subscribeNavigation, store.getNavigation);
   const isActive = navigation.activeField === fieldPath;
-  
+
   const formFields = navigation.fields.filter(f => f.startsWith(`${formId}.`));
   const isLastField = fieldPath === formFields[formFields.length - 1];
   const willComplete = store.willCompleteAllFields(formId, field);

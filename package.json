@@ -1,6 +1,6 @@
 {
   "name": "@dspackages/form-table",
-  "version": "2.0.3",
+  "version": "1.0.0",
   "description": "Form manager for tables with editable cells, Tab navigation, Yup validation and context",
   "type": "module",
   "main": "dist/index.js",
@@ -56,20 +56,18 @@
   },
   "homepage": "https://github.com/DidiProjects/form-table#readme",
   "peerDependencies": {
-    "react": ">=16.8.0",
-    "react-dom": ">=16.8.0",
+    "react": "^17.0.2",
+    "react-dom": "^17.0.2",
     "yup": "^1.7.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
-    "@types/react": "^18.3.2",
+    "@testing-library/react": "^12.1.5",
+    "@types/react": "^17.0.2",
     "@vitest/ui": "^4.0.6",
     "cpx2": "^8.0.0",
     "jsdom": "^27.1.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
     "typescript": "^5.4.5",
     "vitest": "^4.0.6"
   }
